@@ -1,0 +1,22 @@
+{
+  "name": "laita-blog",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "来塔API 博客：Markdown 文章生成静态页面",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:drafts": "node scripts/build.mjs --drafts",
+    "preview": "node scripts/serve.mjs dist 4173",
+    "dev": "node scripts/build.mjs --drafts && node scripts/serve.mjs dist 4173",
+    "new": "node scripts/new-post.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "gray-matter": "^4.0.3",
+    "highlight.js": "^11.9.0",
+    "marked": "^12.0.2"
+  }
+}

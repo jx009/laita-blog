@@ -1,0 +1,68 @@
+name: Deploy blog
+
+# push 到 main 就重新生成博客并上传到主站服务器的 /blog 目录
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-blog
+  cancel-in-progress: true
+
+env:
+  # 主站域名：在仓库 Settings → Variables 里设置 SITE_URL 可覆盖
+  SITE_URL: ${{ vars.SITE_URL || 'https://callyouai.com' }}
+  # 主站在服务器上的目录；博客固定上传到它下面的 blog 子目录
+  SITE_ROOT: ${{ vars.SITE_ROOT || '/www/wwwroot/api.letaicode.cn' }}
+  SERVER_PORT: ${{ vars.HK_SERVER_PORT || '22' }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Build
+        run: npm run build
+
+      - name: Upload to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.HK_SERVER_HOST }}
+          username: ${{ secrets.HK_SERVER_USER }}
+          key: ${{ secrets.HK_SERVER_SSH_KEY }}
+          port: ${{ env.SERVER_PORT }}
+          timeout: 120s
+          command_timeout: 120s
+          source: "dist/blog/*"
+          # 上传前只清空 blog 子目录，不会碰主站的其他文件
+          target: "${{ env.SITE_ROOT }}/blog"
+          strip_components: 2
+          rm: true
+
+      # 可选：配置了 BAIDU_PUSH_TOKEN 才会把文章网址主动推送给百度
+      - name: Push URLs to Baidu
+        env:
+          BAIDU_PUSH_TOKEN: ${{ secrets.BAIDU_PUSH_TOKEN }}
+        if: env.BAIDU_PUSH_TOKEN != ''
+        run: |
+          SITE_HOST="${SITE_URL#*://}"
+          curl -sS -H 'Content-Type: text/plain' --data-binary @dist/urls.txt \
+            "http://data.zz.baidu.com/urls?site=${SITE_HOST}&token=${BAIDU_PUSH_TOKEN}" || true
+
+      - name: Summary
+        run: |
+          echo "博客已发布：${SITE_URL}/blog/"
+          cat dist/urls.txt
