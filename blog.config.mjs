@@ -9,6 +9,8 @@ export default {
   siteName: '来塔API',
   blogTitle: '博客',
   blogDescription: '来塔API 的产品公告、接入教程和模型动态。',
+  // 一句话介绍，显示在微信、QQ 分享用的方形小图上
+  siteTagline: '统一大模型 API 服务',
   footerText: '© {year} 来塔API（原 LetAiCode）',
 
   // 列表每页文章数

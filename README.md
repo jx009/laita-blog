@@ -67,6 +67,14 @@ tags: [Claude Code, API Key]
 ![图片说明](assets/screenshot.png)
 ```
 
+## 分享卡片
+
+把博客链接发到聊天群时显示的那张图是构建时自动画的，不用手动做。每篇文章一张（标题、分类、日期），首页、分类页、标签页和归档页也各有一张。新写文章或新加分类后，下次发布就有对应的图。
+
+文章头部写了 `cover` 的，用 `cover` 那张图，不用自动画的。
+
+图片生成在 `/blog/og/` 下。版式在 `scripts/og.mjs` 里，和主站的分享卡片保持一致；改了版式要把文件里的 `TEMPLATE_VERSION` 加一，各平台才会重新取图。
+
 ## 目录
 
 | 路径 | 作用 |
@@ -75,9 +83,10 @@ tags: [Claude Code, API Key]
 | `blog.config.mjs` | 站点名、域名、分类、导航、每页文章数 |
 | `theme/` | 样式、脚本和 logo |
 | `scripts/build.mjs` | 生成脚本 |
+| `scripts/og.mjs`、`scripts/og-assets/` | 分享卡片的画图代码，以及用到的字体和 Logo |
 | `.github/workflows/deploy.yml` | 自动发布 |
 
-生成的页面：首页和分页、分类页、标签页、归档页、文章页，以及搜索索引、RSS 和 sitemap。
+生成的页面：首页和分页、分类页、标签页、归档页、文章页，以及搜索索引、RSS、sitemap 和每个页面的分享卡片。
 
 ## 开启和关闭博客
 

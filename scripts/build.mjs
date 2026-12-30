@@ -9,13 +9,14 @@ import matter from 'gray-matter';
 import { Marked } from 'marked';
 import hljs from 'highlight.js';
 import config from '../blog.config.mjs';
+import { cardVersion, writeCards } from './og.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT = path.join(ROOT, 'dist', config.basePath.replace(/^\/+/, ''));
 const BASE = config.basePath.replace(/\/+$/, '');
 const SITE = config.siteUrl.replace(/\/+$/, '');
 const WITH_DRAFTS = process.argv.includes('--drafts');
-const RESERVED = new Set(['page', 'category', 'tag', 'tags', 'archive', 'assets']);
+const RESERVED = new Set(['page', 'category', 'tag', 'tags', 'archive', 'assets', 'og']);
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const abs = (url) => SITE + encodeURI(url);
@@ -117,6 +118,19 @@ async function loadPosts() {
 // ---------- 页面片段 ----------
 let assetVer = '';
 const asset = (name) => `${BASE}/assets/${name}?v=${assetVer}`;
+
+// ---------- 分享卡片 ----------
+// 每个页面在生成时登记一张卡片（文件名 → 卡片内容），全部页面生成完后统一画图，见 og.mjs。
+// 图片地址后面的 v 是卡片内容的指纹：标题、分类一改，地址就变，各平台会重新取图。
+const ogJobs = new Map();
+const OG_COMMON = { site: config.siteName, blog: config.blogTitle, host: `${SITE.replace(/^https?:\/\//, '')}${BASE}` };
+const ogCard = (name, card) => {
+  const full = { ...card, ...OG_COMMON };
+  ogJobs.set(name, full);
+  return `${BASE}/og/${name}.png?v=${cardVersion(full)}`;
+};
+const ogSquare = () => ogCard('square', { kind: 'square', tagline: config.siteTagline || '' });
+
 const catUrl = (c) => `${BASE}/category/${c.slug}/`;
 const tagUrl = (t) => `${BASE}/tag/${encodeURIComponent(t)}/`;
 const svg = (d, size = 16) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -148,7 +162,10 @@ const CAT_ICON = {
 };
 const catIcon = (c) => CAT_ICON[c.icon] || CAT_ICON.folder;
 
-function layout({ title, description, url, body, type = 'website', image, jsonLd = [], keywords = '', noindex = false }) {
+function layout({ title, description, url, body, type = 'website', image, og, jsonLd = [], keywords = '', noindex = false }) {
+  // 分享图：文章自己指定了封面就用封面，否则用自动生成的卡片
+  const shareImage = image ? (image.startsWith('http') ? image : abs(image)) : abs(og || `${BASE}/assets/og.jpg`);
+  const shareSize = !image && og ? '<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">\n' : '';
   const navLinks = config.nav.map((n) => `<a href="${esc(n.href)}">${esc(n.label)}</a>`).join('');
   const menuLinks = [...config.nav, { label: config.blogTitle, href: `${BASE}/` }, { label: '登录', href: config.loginUrl }]
     .map((n) => `<li><a href="${esc(n.href)}">${esc(n.label)}</a></li>`).join('');
@@ -172,7 +189,14 @@ ${keywords ? `<meta name="keywords" content="${esc(keywords)}">\n` : ''}${noinde
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${abs(url)}">
-<meta property="og:image" content="${image ? (image.startsWith('http') ? image : abs(image)) : abs(`${BASE}/assets/og.jpg`)}">
+<meta property="og:image" content="${shareImage}">
+${shareSize}<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(description)}">
+<meta name="twitter:image" content="${shareImage}">
+<meta itemprop="name" content="${esc(title)}">
+<meta itemprop="description" content="${esc(description)}">
+<meta itemprop="image" content="${abs(ogSquare())}">
 <link rel="icon" href="${asset('logo.png')}">
 <link rel="alternate" type="application/rss+xml" title="${esc(config.siteName)} ${esc(config.blogTitle)}" href="${BASE}/rss.xml">
 <script>${themeInit}</script>
@@ -360,7 +384,7 @@ const chunk = (arr, size) => { const out = []; for (let i = 0; i < arr.length; i
 // 置顶文章排在列表最前面
 const pinFirst = (list) => [...list.filter((p) => p.pinned), ...list.filter((p) => !p.pinned)];
 
-async function emitList({ baseUrl, posts, title, heading, accent, description, current, crumbs, ctx, emptyText, sitemap }) {
+async function emitList({ baseUrl, posts, title, heading, accent, description, current, crumbs, ctx, emptyText, sitemap, og }) {
   const ordered = pinFirst(posts);
   const pages = chunk(ordered, config.pageSize);
   if (!pages.length) pages.push([]);
@@ -374,7 +398,7 @@ async function emitList({ baseUrl, posts, title, heading, accent, description, c
     });
     await emit(path.join(url.slice(BASE.length + 1), 'index.html'), layout({
       title: n === 1 ? title : `${title} - 第 ${n} 页`,
-      description, url,
+      description, url, og,
       body: `${masthead({ title: heading, accent, description, crumbs, ctx })}\n${board({ current, ctx, main })}`,
     }));
     sitemap.push({ url });
@@ -416,6 +440,7 @@ async function main() {
     baseUrl: `${BASE}/`, posts, ctx, sitemap,
     title: blogName, heading: config.siteName, accent: config.blogTitle, description: config.blogDescription,
     current: 'all', crumbs: [HOME, { label: config.blogTitle }], emptyText: '文章正在准备中。',
+    og: ogCard('index', { kind: 'home', desc: config.blogDescription, chips: config.categories.map((c) => ({ label: c.name, color: c.tint })) }),
   });
 
   // 分类页
@@ -424,6 +449,7 @@ async function main() {
       baseUrl: catUrl(c), posts: posts.filter((p) => p.category === c), ctx, sitemap,
       title: `${c.name} - ${blogName}`, heading: c.name, description: c.description || config.blogDescription,
       current: c.slug, crumbs: [HOME, BLOG(), { label: c.name }], emptyText: '这个分类下还没有文章。',
+      og: ogCard(`category-${c.slug}`, { kind: 'section', heading: c.name, desc: c.description || config.blogDescription, color: c.tint }),
     });
   }
 
@@ -433,10 +459,13 @@ async function main() {
       baseUrl: `${BASE}/tag/${t}/`, posts: posts.filter((p) => p.tags.includes(t)), ctx, sitemap,
       title: `${t} - ${blogName}`, heading: `标签：${t}`, description: `所有带「${t}」标签的文章。`,
       current: null, crumbs: [HOME, BLOG(), { label: '标签', href: `${BASE}/tags/` }, { label: t }], emptyText: '',
+      // 标签可能是中文，文件名用它的指纹
+      og: ogCard(`tag-${createHash('sha1').update(t).digest('hex').slice(0, 10)}`, { kind: 'section', heading: `标签：${t}`, desc: `所有带「${t}」标签的文章。` }),
     });
   }
   await emit('tags/index.html', layout({
     title: `全部标签 - ${blogName}`, description: '按标签浏览全部文章。', url: `${BASE}/tags/`,
+    og: ogCard('tags', { kind: 'section', heading: '全部标签', desc: '按标签浏览全部文章。' }),
     body: `${masthead({ title: '全部标签', description: '按标签浏览全部文章。', crumbs: [HOME, BLOG(), { label: '标签' }], ctx })}\n${board({
       current: 'tags', ctx,
       main: `<div class="panel box"><div class="tags big">${allTags.map(([t, n]) => `<a href="${tagUrl(t)}">${esc(t)}<small>${n}</small></a>`).join('')}</div></div>`,
@@ -450,6 +479,7 @@ async function main() {
   const archive = [...years.entries()].map(([y, list]) => `<section class="year"><h2>${y}<small>${list.length} 篇</small></h2><ul>${list.map((p) => `<li><time datetime="${p.date}">${p.date.slice(5)}</time><a href="${p.url}">${esc(p.title)}</a><a class="cat" href="${catUrl(p.category)}">${esc(p.category.name)}</a></li>`).join('')}</ul></section>`).join('\n');
   await emit('archive/index.html', layout({
     title: `文章归档 - ${blogName}`, description: `${config.siteName}博客的全部文章，共 ${posts.length} 篇。`, url: `${BASE}/archive/`,
+    og: ogCard('archive', { kind: 'section', heading: '文章归档', desc: `全部文章，共 ${posts.length} 篇。` }),
     body: `${masthead({ title: '文章归档', description: `全部文章，共 ${posts.length} 篇。`, crumbs: [HOME, BLOG(), { label: '归档' }], ctx })}\n${board({
       current: 'archive', ctx,
       main: `<div class="panel box archive">${archive}</div>`,
@@ -468,12 +498,13 @@ async function main() {
       .sort((a, b) => b.score - a.score || (a.o.date < b.o.date ? 1 : -1))
       .slice(0, 4)
       .map((x) => x.o);
+    const og = ogCard(`post-${p.slug}`, { kind: 'post', title: p.title, category: p.category.name, color: p.category.tint, date: p.date, minutes: p.minutes });
     const jsonLd = [
       {
         '@context': 'https://schema.org', '@type': 'BlogPosting',
         headline: p.title, description: p.description, datePublished: p.date, dateModified: p.updated,
         mainEntityOfPage: abs(p.url), author: org, publisher: org, keywords: p.tags.join(','),
-        image: p.cover ? (p.cover.startsWith('http') ? p.cover : abs(p.cover)) : abs(`${BASE}/assets/og.jpg`),
+        image: p.cover ? (p.cover.startsWith('http') ? p.cover : abs(p.cover)) : abs(og),
       },
       {
         '@context': 'https://schema.org', '@type': 'BreadcrumbList',
@@ -486,7 +517,7 @@ async function main() {
     ];
     await emit(`${p.slug}/index.html`, layout({
       title: `${p.title} - ${config.siteName}${config.blogTitle}`, description: p.description, url: p.url,
-      type: 'article', image: p.cover, jsonLd, keywords: p.tags.join(','), noindex: p.draft,
+      type: 'article', image: p.cover, og, jsonLd, keywords: p.tags.join(','), noindex: p.draft,
       body: postBody(p, { prev: posts[i + 1], next: posts[i - 1], related }),
     }));
     if (!p.draft) sitemap.push({ url: p.url, lastmod: p.updated });
@@ -506,6 +537,10 @@ async function main() {
   // sitemap 和百度推送用的网址清单
   await emit('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${sitemap.map((s) => `<url><loc>${abs(s.url)}</loc>${s.lastmod ? `<lastmod>${s.lastmod}</lastmod>` : ''}</url>`).join('\n')}\n</urlset>\n`);
   await writeFile(path.join(ROOT, 'dist', 'urls.txt'), `${[abs(`${BASE}/`), ...posts.filter((p) => !p.draft).map((p) => abs(p.url))].join('\n')}\n`);
+
+  // 分享卡片。画过的图存在 node_modules/.cache 里，内容没变的不重画
+  const cards = await writeCards(ogJobs, path.join(OUT, 'og'), path.join(ROOT, 'node_modules', '.cache', 'og-cards'));
+  console.log(`已生成 ${cards.total} 张分享卡片（新画 ${cards.drawn} 张）`);
 
   console.log(`已生成 ${posts.length} 篇文章、${written.length} 个文件 → ${path.relative(ROOT, OUT)}（站点 ${SITE}）`);
 }
